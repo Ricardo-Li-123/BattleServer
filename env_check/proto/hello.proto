@@ -1,0 +1,13 @@
+syntax = "proto3";
+package envcheck;
+
+message Vec2 {
+    float x = 1;
+    float y = 2;
+}
+
+message Ping {
+    uint32 seq = 1;
+    Vec2 pos = 2;
+    string name = 3;
+}

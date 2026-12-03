@@ -1,5 +1,5 @@
 {
-  "name": "env-check",
+  "name": "battle-server",
   "version-string": "0.1.0",
   "dependencies": [
     "asio",

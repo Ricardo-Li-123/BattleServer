@@ -1,0 +1,80 @@
+syntax = "proto3";
+package battle;
+
+enum MsgID {
+    MSG_UNKNOWN          = 0;
+    // 1000~1099 连接
+    C2S_HEARTBEAT        = 1000;
+    S2C_HEARTBEAT        = 1001;
+    S2C_ERROR            = 1099;
+    // 1100~1199 匹配
+    C2S_JOIN_MATCH       = 1100;
+    C2S_CANCEL_MATCH     = 1101;
+    S2C_MATCH_SUCCESS    = 1102;
+    // 2000~2099 战斗
+    C2S_PLAYER_INPUT     = 2001;
+    S2C_WORLD_SNAPSHOT   = 2002;
+    S2C_GAME_OVER        = 2003;
+    S2C_PLAYER_LEFT      = 2004;
+}
+
+enum ErrorCode {
+    ERR_NONE             = 0;
+    ERR_INVALID_STATE    = 1;   // 当前状态不允许该操作（如未在战斗中发送输入）
+    ERR_ALREADY_MATCHING = 2;
+    ERR_SERVER_BUSY      = 3;
+}
+
+enum GameOverReason {
+    REASON_NONE          = 0;
+    REASON_LAST_ALIVE    = 1;   // 仅剩一名存活
+    REASON_OPPONENT_LEFT = 2;   // 其他玩家全部掉线
+    REASON_DRAW          = 3;   // 同一 Tick 全部阵亡
+    REASON_TIMEOUT       = 4;   // 超过最大对局时长
+}
+
+message Vec2 { float x = 1; float y = 2; }
+
+message C2SHeartbeat { uint64 client_time_ms = 1; }
+message S2CHeartbeat { uint64 client_time_ms = 1; uint64 server_time_ms = 2; }
+message S2CError     { ErrorCode code = 1; string message = 2; }
+
+message C2SJoinMatch   { string player_name = 1; }
+message C2SCancelMatch { }
+
+message PlayerInfo { uint32 player_id = 1; string player_name = 2; Vec2 spawn_pos = 3; }
+
+message S2CMatchSuccess {
+    uint32 room_id = 1;
+    uint32 your_player_id = 2;
+    uint32 tick_rate = 3;              // 20
+    repeated PlayerInfo players = 4;   // 含自己
+    Vec2 map_size = 5;                 // (100, 100)
+}
+
+message C2SPlayerInput {
+    uint32 seq = 1;        // 客户端自增, 从 1 开始; 每个客户端 Tick(50ms) 发送一条
+    Vec2 move_dir = 2;     // 模长 <= 1
+    Vec2 aim_dir = 3;      // 任意非零向量, 服务端归一化
+    bool is_fire = 4;
+}
+
+message PlayerState {
+    uint32 player_id = 1;
+    Vec2 pos = 2;
+    Vec2 aim_dir = 3;
+    int32 hp = 4;
+    bool alive = 5;
+    uint32 last_processed_seq = 6;     // 服务端已处理的该玩家最新输入序号
+}
+
+message BulletState { uint32 bullet_id = 1; uint32 owner_id = 2; Vec2 pos = 3; Vec2 vel = 4; }
+
+message S2CWorldSnapshot {
+    uint64 server_tick = 1;
+    repeated PlayerState players = 2;
+    repeated BulletState bullets = 3;
+}
+
+message S2CGameOver   { uint32 winner_id = 1; GameOverReason reason = 2; uint64 total_ticks = 3; }
+message S2CPlayerLeft { uint32 player_id = 1; }

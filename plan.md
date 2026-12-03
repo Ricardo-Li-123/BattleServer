@@ -573,27 +573,27 @@ sequenceDiagram
 ### Phase 0：仓库初始化（0.5h）
 
 **任务：**
-- [ ] `git init`；完善 `.gitignore`（`build/`、`vcpkg_installed/`、`.vs/`、`.vscode/`、`tools/gen/`、`__pycache__/`）。
-- [ ] 创建 `docs/progress.md`（模板：阶段 / 完成日期 / 验收命令 / 结果摘要 / 遗留问题）。
-- [ ] 首次提交（包含 `plan.md`、`env_check/`）。
+- [x] `git init`；完善 `.gitignore`（`build/`、`vcpkg_installed/`、`.vs/`、`.vscode/`、`tools/gen/`、`__pycache__/`）。
+- [x] 创建 `docs/progress.md`（模板：阶段 / 完成日期 / 验收命令 / 结果摘要 / 遗留问题）。
+- [x] 首次提交（包含 `plan.md`、`env_check/`）。
 
 **验收：** `git log` 有首个提交。
 
 ### Phase 1：工程骨架 + 协议 + 编解码（Day 1）
 
 **任务：**
-- [ ] 按第 4、6 章编写顶层 `CMakeLists.txt`、`CMakePresets.json`（含 test presets）、`vcpkg.json`。
-- [ ] 编写 `proto/battle.proto`（第 5.2 节，原样）。
-- [ ] 实现 `common/Constants.h`、`common/Log.h/.cpp`、`common/Time.h`。
-- [ ] 实现 `protocol/PacketCodec.h/.cpp`（第 5.1 节）。
-- [ ] `src/server/main.cpp` 暂为占位：打印版本与配置后退出。
-- [ ] `tests/test_codec.cpp`：
+- [x] 按第 4、6 章编写顶层 `CMakeLists.txt`、`CMakePresets.json`（含 test presets）、`vcpkg.json`。
+- [x] 编写 `proto/battle.proto`（第 5.2 节，原样）。
+- [x] 实现 `common/Constants.h`、`common/Log.h/.cpp`、`common/Time.h`。
+- [x] 实现 `protocol/PacketCodec.h/.cpp`（第 5.1 节）。
+- [x] `src/server/main.cpp` 暂为占位：打印版本与配置后退出。
+- [x] `tests/test_codec.cpp`：
   - 单包编解码往返；0 长度包体；
   - **随机切分测试**：随机生成 10,000 个包（随机 msg_id、随机 0~4KB 包体），拼接成一个字节流，再按随机长度（1~8192 字节）切片依次 `Feed`，验证解出的序列与原序列逐字节一致；
   - 逐字节喂入（每次 1 字节）测试；
   - `body_len = 65537` 返回 `kError`；
   - 大端字节序校验（手工构造字节与预期比对）。
-- [ ] 删除 `env_check/`（确认新工程两端都能编译后）。
+- [x] 删除 `env_check/`（确认新工程两端都能编译后）。
 
 **验收：**
 ```text

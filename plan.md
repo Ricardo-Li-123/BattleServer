@@ -604,15 +604,15 @@ WSL:     cmake --preset linux-asan && cmake --build --preset linux-asan && ctest
 ### Phase 2：网络层（Day 2）
 
 **任务：**
-- [ ] `common/SafeQueue.h`（`Push(T)`、`std::vector<T> SwapAll()`、`Size()`）+ `tests/test_safe_queue.cpp`（4 个生产线程各推 100,000 条，消费线程循环 SwapAll，最终总数与内容校验和正确）。
-- [ ] `network/Session`（第 5.3 节：strand、读循环、写队列、背压、心跳超时、幂等 Close）。
-- [ ] `network/SessionManager`（mutex + `unordered_map<uint32_t, shared_ptr<Session>>`，`Add/Remove/CloseAll/Count`）。
-- [ ] `network/TcpServer`（acceptor、`async_accept(make_strand(io))`、`SO_REUSEADDR`、`TCP_NODELAY`、I/O 线程池、`Stop()`）。
-- [ ] `server/MessageDispatcher`：本阶段只处理 `C2S_HEARTBEAT` → 回 `S2C_HEARTBEAT`。
-- [ ] `common/Metrics` 基础计数（连接数、收发包）+ 5s 周期打印。
-- [ ] `main.cpp`：参数 `--port 9000 --io-threads N --log-level info`；`signal_set` 优雅退出。
-- [ ] `tools/gen_py_proto.ps1` 与 `tools/py_client.py`（连接、心跳、粘包/半包场景脚本）。
-- [ ] `tests/test_integration.cpp`（第一部分）：进程内启动 TcpServer（端口 0 / 随机端口），用 Asio 同步 socket 客户端发送心跳，验证收到回包；验证 10s 不发包被断开（测试中可通过构造参数把超时改为 500ms）；验证超长 body_len 被断开。
+- [x] `common/SafeQueue.h`（`Push(T)`、`std::vector<T> SwapAll()`、`Size()`）+ `tests/test_safe_queue.cpp`（4 个生产线程各推 100,000 条，消费线程循环 SwapAll，最终总数与内容校验和正确）。
+- [x] `network/Session`（第 5.3 节：strand、读循环、写队列、背压、心跳超时、幂等 Close）。
+- [x] `network/SessionManager`（mutex + `unordered_map<uint32_t, shared_ptr<Session>>`，`Add/Remove/CloseAll/Count`）。
+- [x] `network/TcpServer`（acceptor、`async_accept(make_strand(io))`、`SO_REUSEADDR`、`TCP_NODELAY`、I/O 线程池、`Stop()`）。
+- [x] `server/MessageDispatcher`：本阶段只处理 `C2S_HEARTBEAT` → 回 `S2C_HEARTBEAT`。
+- [x] `common/Metrics` 基础计数（连接数、收发包）+ 5s 周期打印。
+- [x] `main.cpp`：参数 `--port 9000 --io-threads N --log-level info`；`signal_set` 优雅退出。
+- [x] `tools/gen_py_proto.ps1` 与 `tools/py_client.py`（连接、心跳、粘包/半包场景脚本）。
+- [x] `tests/test_integration.cpp`（第一部分）：进程内启动 TcpServer（端口 0 / 随机端口），用 Asio 同步 socket 客户端发送心跳，验证收到回包；验证 10s 不发包被断开（测试中可通过构造参数把超时改为 500ms）；验证超长 body_len 被断开。
 
 **验收：**
 - 服务端运行时，`python tools/py_client.py --scenario sticky` 与 `--scenario half` 均正确收到全部心跳回包。

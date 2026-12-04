@@ -1,40 +1,65 @@
+// =============================================================================
+// battle.proto —— 客户端与 BattleServer 之间的通信协议定义
+//
+// 初学者导读：
+//   游戏服务器不能直接把 C++ 结构体内存扔进网络发送（不同系统字节序、内存对齐不同），
+//   因此需要 Protobuf 这样的序列化工具：
+//   1. 发送端：把 C++ 对象里的字段打包成紧凑的二进制字节数组（Serialize）
+//   2. 接收端：把收到的字节数组还原成 C++ 对象（Parse）
+//   编译时 CMake 会自动用 protoc 工具把本文件生成为 battle.pb.h / battle.pb.cc。
+// =============================================================================
+
 syntax = "proto3";
 package battle;
 
+// 消息号枚举：放在每个网络数据包 6 字节包头的最后 2 个字节中，
+// 接收端先读出 MsgID，才知道后面的二进制体应该用哪个 message 类去解析。
+// 命名约定：C2S = Client to Server（客户端发往服务端），S2C = Server to Client。
 enum MsgID {
     MSG_UNKNOWN          = 0;
-    // 1000~1099 连接
-    C2S_HEARTBEAT        = 1000;
-    S2C_HEARTBEAT        = 1001;
-    S2C_ERROR            = 1099;
-    // 1100~1199 匹配
-    C2S_JOIN_MATCH       = 1100;
-    C2S_CANCEL_MATCH     = 1101;
-    S2C_MATCH_SUCCESS    = 1102;
-    // 2000~2099 战斗
-    C2S_PLAYER_INPUT     = 2001;
-    S2C_WORLD_SNAPSHOT   = 2002;
-    S2C_GAME_OVER        = 2003;
-    S2C_PLAYER_LEFT      = 2004;
+
+    // 1000~1099：连接与保活相关
+    C2S_HEARTBEAT        = 1000;   // 客户端心跳请求
+    S2C_HEARTBEAT        = 1001;   // 服务端心跳应答
+    S2C_ERROR            = 1099;   // 通用错误提示
+
+    // 1100~1199：大厅匹配相关
+    C2S_JOIN_MATCH       = 1100;   // 请求加入匹配队列
+    C2S_CANCEL_MATCH     = 1101;   // 取消匹配
+    S2C_MATCH_SUCCESS    = 1102;   // 匹配成功，通知进入房间
+
+    // 2000~2099：局内战斗同步相关
+    C2S_PLAYER_INPUT     = 2001;   // 玩家操作输入（移动方向、瞄准方向、是否开火）
+    S2C_WORLD_SNAPSHOT   = 2002;   // 服务端广播的世界全量状态快照（20Hz）
+    S2C_GAME_OVER        = 2003;   // 对局结束结算
+    S2C_PLAYER_LEFT      = 2004;   // 通知房间内其他玩家：某位玩家掉线/离开
 }
 
+// 业务错误码（用于 S2CError）
 enum ErrorCode {
     ERR_NONE             = 0;
-    ERR_INVALID_STATE    = 1;   // 当前状态不允许该操作（如未在战斗中发送输入）
-    ERR_ALREADY_MATCHING = 2;
-    ERR_SERVER_BUSY      = 3;
+    ERR_INVALID_STATE    = 1;   // 当前状态不允许该操作（例如不在大厅却发匹配请求）
+    ERR_ALREADY_MATCHING = 2;   // 已经在匹配队列中，重复请求
+    ERR_SERVER_BUSY      = 3;   // 房间数达到上限，服务器繁忙
 }
 
+// 对局结束原因（用于 S2CGameOver）
 enum GameOverReason {
     REASON_NONE          = 0;
-    REASON_LAST_ALIVE    = 1;   // 仅剩一名存活
-    REASON_OPPONENT_LEFT = 2;   // 其他玩家全部掉线
-    REASON_DRAW          = 3;   // 同一 Tick 全部阵亡
-    REASON_TIMEOUT       = 4;   // 超过最大对局时长
+    REASON_LAST_ALIVE    = 1;   // 正常击杀：仅剩一名玩家存活
+    REASON_OPPONENT_LEFT = 2;   // 对手全部掉线，剩余玩家直接获胜
+    REASON_DRAW          = 3;   // 同一 Tick 内所有玩家同时阵亡（平局）
+    REASON_TIMEOUT       = 4;   // 超过最大对局时长，按剩余血量裁决
 }
 
-message Vec2 { float x = 1; float y = 2; }
+// 二维平面向量（位置、移动方向、瞄准方向、子弹速度均复用此结构）
+message Vec2 {
+    float x = 1;
+    float y = 2;
+}
 
+// 心跳包：客户端带上本地发送时间戳，服务端原样回传并附上服务端时间，
+// 客户端收到后用 (当前时间 - client_time_ms) 即可算出网络往返延迟 (RTT)。
 message C2SHeartbeat { uint64 client_time_ms = 1; }
 message S2CHeartbeat { uint64 client_time_ms = 1; uint64 server_time_ms = 2; }
 message S2CError     { ErrorCode code = 1; string message = 2; }
@@ -42,39 +67,56 @@ message S2CError     { ErrorCode code = 1; string message = 2; }
 message C2SJoinMatch   { string player_name = 1; }
 message C2SCancelMatch { }
 
-message PlayerInfo { uint32 player_id = 1; string player_name = 2; Vec2 spawn_pos = 3; }
+// 匹配成功时下发的单个玩家初始信息
+message PlayerInfo {
+    uint32 player_id = 1;
+    string player_name = 2;
+    Vec2 spawn_pos = 3;         // 服务端分配的出生点坐标
+}
 
 message S2CMatchSuccess {
     uint32 room_id = 1;
-    uint32 your_player_id = 2;
-    uint32 tick_rate = 3;              // 20
-    repeated PlayerInfo players = 4;   // 含自己
-    Vec2 map_size = 5;                 // (100, 100)
+    uint32 your_player_id = 2;         // 告诉客户端“你是谁”
+    uint32 tick_rate = 3;              // 服务端帧率（20Hz）
+    repeated PlayerInfo players = 4;   // 房间内所有玩家列表（包含自己）
+    Vec2 map_size = 5;                 // 地图宽高，例如 (100, 100)
 }
 
+// 玩家操作输入：权威服务器不相信客户端直接报上来的坐标，只接收操作指令
 message C2SPlayerInput {
-    uint32 seq = 1;        // 客户端自增, 从 1 开始; 每个客户端 Tick(50ms) 发送一条
-    Vec2 move_dir = 2;     // 模长 <= 1
-    Vec2 aim_dir = 3;      // 任意非零向量, 服务端归一化
-    bool is_fire = 4;
+    uint32 seq = 1;        // 客户端自增序号（1, 2, 3...），每 50ms 发一条
+    Vec2 move_dir = 2;     // 移动方向（服务端会校验模长 <= 1，防加速外挂）
+    Vec2 aim_dir = 3;      // 瞄准方向（服务端会归一化成单位向量）
+    bool is_fire = 4;      // 本帧是否按下开火
 }
 
+// 快照中的单个玩家状态
 message PlayerState {
     uint32 player_id = 1;
     Vec2 pos = 2;
     Vec2 aim_dir = 3;
     int32 hp = 4;
     bool alive = 5;
-    uint32 last_processed_seq = 6;     // 服务端已处理的该玩家最新输入序号
+    // 【弱网平滑关键字段】告诉客户端“服务端已经处理到你第几号输入了”。
+    // 客户端据此可做本地预测回滚：保留快照状态，只重放 seq > last_processed_seq 的输入。
+    uint32 last_processed_seq = 6;
 }
 
-message BulletState { uint32 bullet_id = 1; uint32 owner_id = 2; Vec2 pos = 3; Vec2 vel = 4; }
+// 快照中的单颗子弹状态
+message BulletState {
+    uint32 bullet_id = 1;
+    uint32 owner_id = 2;
+    Vec2 pos = 3;
+    Vec2 vel = 4;          // 带上速度向量，方便客户端在两帧快照之间做线性插值平滑
+}
 
+// 服务端每 50ms 广播一次的全量世界快照
 message S2CWorldSnapshot {
     uint64 server_tick = 1;
     repeated PlayerState players = 2;
     repeated BulletState bullets = 3;
 }
 
+// 战斗结束通知：winner_id = 0 表示平局/无胜者
 message S2CGameOver   { uint32 winner_id = 1; GameOverReason reason = 2; uint64 total_ticks = 3; }
 message S2CPlayerLeft { uint32 player_id = 1; }

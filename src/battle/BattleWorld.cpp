@@ -1,5 +1,6 @@
 #include "battle/BattleWorld.h"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -40,11 +41,16 @@ const PlayerEntity& BattleWorld::AddPlayer(uint32_t player_id,
     if (!inserted) {
         it->second = entity;
     }
+    initial_player_count_ = std::max(initial_player_count_, players_.size());
     return it->second;
 }
 
 bool BattleWorld::RemovePlayer(uint32_t player_id) {
-    return players_.erase(player_id) > 0;
+    if (players_.erase(player_id) > 0) {
+        had_player_left_ = true;
+        return true;
+    }
+    return false;
 }
 
 void BattleWorld::QueueInput(uint32_t player_id, PlayerInput input) {
@@ -75,28 +81,147 @@ void BattleWorld::QueueInput(uint32_t player_id, PlayerInput input) {
 }
 
 void BattleWorld::Step() {
-    // 1. 每名存活玩家每 Tick 恰好消费 1 条输入（保证 1 条输入 = 1 个 50ms 物理步长）
+    // -------------------- 阶段 1：消费输入 + 射击冷却 + 生成子弹 --------------------
     for (auto& [pid, p] : players_) {
         (void)pid;
         if (!p.alive) {
             continue;
         }
 
+        if (p.fire_cd_ticks > 0) {
+            --p.fire_cd_ticks;
+        }
+
+        bool is_fire = false;
         if (!p.input_buffer.empty()) {
             const PlayerInput cmd = p.input_buffer.front();
             p.input_buffer.pop_front();
             p.last_move_dir = cmd.move_dir;
             p.aim_dir = cmd.aim_dir;
             p.last_processed_seq = cmd.seq;
+            is_fire = cmd.is_fire;
         }
-        // 若缓冲暂时为空，则沿用 p.last_move_dir 与 p.aim_dir，last_processed_seq 保持不变
+        // 若缓冲暂时为空，则沿用 p.last_move_dir 与 p.aim_dir，但禁止自动开火
 
-        // 2. 物理移动步进并钳制到地图边界内
+        if (is_fire && p.fire_cd_ticks == 0) {
+            BulletEntity bullet;
+            bullet.bullet_id = next_bullet_id_++;
+            bullet.owner_id = p.player_id;
+            // 在玩家碰撞圆边缘外侧生成子弹，视觉更自然
+            bullet.pos = p.pos + p.aim_dir * (kPlayerRadius + kBulletRadius);
+            bullet.vel = p.aim_dir * kBulletSpeed;
+            bullet.ttl_ticks = kBulletTtlTicks;
+            bullets_.push_back(bullet);
+
+            p.fire_cd_ticks = kFireCooldownTicks;
+        }
+    }
+
+    // -------------------- 阶段 2：玩家移动步进与边界钳制 --------------------
+    for (auto& [pid, p] : players_) {
+        (void)pid;
+        if (!p.alive) {
+            continue;
+        }
         const Vec2 delta = p.last_move_dir * (kPlayerSpeed * kDt);
         p.pos = ClampToMap(p.pos + delta, kPlayerRadius);
     }
 
+    // -------------------- 阶段 3：子弹飞行步进、TTL 与出界检查 --------------------
+    for (auto& b : bullets_) {
+        b.pos = b.pos + b.vel * kDt;
+        if (b.ttl_ticks > 0) {
+            --b.ttl_ticks;
+        }
+        const bool out_of_bounds =
+            (b.pos.x < 0.0f || b.pos.x > kMapW || b.pos.y < 0.0f || b.pos.y > kMapH);
+        if (b.ttl_ticks == 0 || out_of_bounds) {
+            b.dead = true;
+        }
+    }
+
+    // -------------------- 阶段 4：圆形碰撞检测与伤害扣减 --------------------
+    for (auto& b : bullets_) {
+        if (b.dead) {
+            continue;
+        }
+        for (auto& [pid, p] : players_) {
+            (void)pid;
+            // 跳过已阵亡玩家与子弹发射者本人（防止刚射出就击中自己）
+            if (!p.alive || b.owner_id == p.player_id) {
+                continue;
+            }
+            if (CircleIntersect(b.pos, kBulletRadius, p.pos, kPlayerRadius)) {
+                p.hp -= kBulletDamage;
+                b.dead = true;  // 一颗子弹只能命中一名目标
+                break;
+            }
+        }
+    }
+
+    // -------------------- 阶段 5：阵亡标记与清理失效子弹 --------------------
+    for (auto& [pid, p] : players_) {
+        (void)pid;
+        if (p.alive && p.hp <= 0) {
+            p.hp = 0;
+            p.alive = false;
+        }
+    }
+
+    bullets_.erase(
+        std::remove_if(bullets_.begin(), bullets_.end(),
+                       [](const BulletEntity& b) { return b.dead; }),
+        bullets_.end());
+
     ++server_tick_;
+}
+
+std::optional<GameOverInfo> BattleWorld::CheckGameOver() const {
+    // 单人测试场景不自动判结束，除非曾经有至少 2 名玩家或发生过玩家离开
+    if (initial_player_count_ < 2 && !had_player_left_) {
+        return std::nullopt;
+    }
+
+    size_t alive_count = 0;
+    uint32_t last_alive_id = 0;
+    for (const auto& [pid, p] : players_) {
+        if (p.alive) {
+            ++alive_count;
+            last_alive_id = pid;
+        }
+    }
+
+    if (alive_count == 0) {
+        return GameOverInfo{0, battle::REASON_DRAW, server_tick_};
+    }
+    if (alive_count == 1) {
+        const auto reason = (players_.size() <= 1 && had_player_left_)
+                                ? battle::REASON_OPPONENT_LEFT
+                                : battle::REASON_LAST_ALIVE;
+        return GameOverInfo{last_alive_id, reason, server_tick_};
+    }
+    return std::nullopt;
+}
+
+GameOverInfo BattleWorld::ForceTimeoutGameOver() const {
+    int32_t best_hp = -1;
+    uint32_t winner_id = 0;
+    bool tie = false;
+
+    for (const auto& [pid, p] : players_) {
+        if (!p.alive) {
+            continue;
+        }
+        if (p.hp > best_hp) {
+            best_hp = p.hp;
+            winner_id = pid;
+            tie = false;
+        } else if (p.hp == best_hp) {
+            tie = true;
+        }
+    }
+
+    return GameOverInfo{tie ? 0u : winner_id, battle::REASON_TIMEOUT, server_tick_};
 }
 
 battle::S2CWorldSnapshot BattleWorld::BuildSnapshot() const {

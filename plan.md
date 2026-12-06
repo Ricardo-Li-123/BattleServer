@@ -646,9 +646,9 @@ WSL:     cmake --preset linux-asan && cmake --build --preset linux-asan && ctest
 ### Phase 4：战斗逻辑闭环（Day 4）
 
 **任务：**
-- [ ] `BattleWorld` 补全：开火与冷却（Tick 计数）、子弹步进/TTL/出界、碰撞伤害、阵亡、`CheckGameOver`。
-- [ ] `BattleRoom`：结束判定（含超时）、`S2C_GAME_OVER`、UnbindRoom、`OnRoomFinished`。
-- [ ] `tests/test_battle_world.cpp`（战斗部分）：
+- [x] `BattleWorld` 补全：开火与冷却（Tick 计数）、子弹步进/TTL/出界、碰撞伤害、阵亡、`CheckGameOver`。
+- [x] `BattleRoom`：结束判定（含超时）、`S2C_GAME_OVER`、UnbindRoom、`OnRoomFinished`。
+- [x] `tests/test_battle_world.cpp`（战斗部分）：
   - 冷却：连续 20 Tick 按住开火 → 恰好生成 3 颗子弹（第 0、8、16 Tick）；
   - 子弹 TTL 60 Tick 后消失；出界即消失；
   - 两人相距 10、互相瞄准、一方开火 → 预期 Tick 数内命中，HP 减 20，子弹消失；
@@ -656,7 +656,7 @@ WSL:     cmake --preset linux-asan && cmake --build --preset linux-asan && ctest
   - 5 次命中 → 阵亡 → `CheckGameOver` 返回胜者与 `REASON_LAST_ALIVE`；
   - 同一 Tick 双方同时阵亡 → `winner_id = 0, REASON_DRAW`；
   - 移除玩家 → `REASON_OPPONENT_LEFT`。
-- [ ] `tests/test_integration.cpp`（第二部分）：进程内起服务器 + 2 个脚本化客户端（一个站桩，一个瞄准射击），断言完整流程：匹配 → 快照 → 命中 → `S2C_GAME_OVER(winner=射击者)` → 房间数回到 0 → 两客户端可再次匹配。
+- [x] `tests/test_integration.cpp`（第二部分）：进程内起服务器 + 2 个脚本化客户端（一个站桩，一个瞄准射击），断言完整流程：匹配 → 快照 → 命中 → `S2C_GAME_OVER(winner=射击者)` → 房间数回到 0 → 两客户端可再次匹配。
 
 **验收：** 完整跑通"匹配 → 移动射击 → 命中扣血 → 击杀结算 → 房间销毁 → 再次匹配"；ASan/TSan 全通过。
 

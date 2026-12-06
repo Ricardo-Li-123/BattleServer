@@ -11,6 +11,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -299,6 +300,184 @@ TEST_F(NetworkIntegrationTest, MatchCancelDisconnectAndSnapshotFlow) {
     EXPECT_TRUE(got_player_left);
 
     sock_a.close(ec);
+    room_mgr.StopAll();
+    work.reset();
+    server.Stop();
+}
+
+TEST_F(NetworkIntegrationTest, FullBattleMatchKillSettlementAndRematch) {
+    asio::io_context server_io;
+    auto work = asio::make_work_guard(server_io);
+    RoomManager room_mgr(server_io);
+    MessageDispatcher dispatcher(&room_mgr);
+
+    TcpServer server(
+        server_io,
+        0,
+        [&dispatcher](const std::shared_ptr<Session>& s, const Packet& p) {
+            dispatcher.Dispatch(s, p);
+        },
+        [&room_mgr](uint32_t closed_id, CloseReason /*reason*/) {
+            room_mgr.OnSessionClosed(closed_id);
+        });
+    ASSERT_TRUE(server.StartListen());
+    server.StartThreads(2);
+
+    const auto ep = asio::ip::tcp::endpoint(asio::ip::make_address("127.0.0.1"), server.Port());
+    asio::io_context client_io;
+    asio::ip::tcp::socket sock_a(client_io);
+    asio::ip::tcp::socket sock_b(client_io);
+    sock_a.connect(ep);
+    sock_b.connect(ep);
+
+    // 1. 第一局：双方加入匹配
+    {
+        battle::C2SJoinMatch j1;
+        j1.set_player_name("Target");
+        asio::write(sock_a, asio::buffer(*EncodePacket(battle::C2S_JOIN_MATCH, j1)));
+
+        battle::C2SJoinMatch j2;
+        j2.set_player_name("Shooter");
+        asio::write(sock_b, asio::buffer(*EncodePacket(battle::C2S_JOIN_MATCH, j2)));
+    }
+
+    PacketDecoder dec_a, dec_b;
+    Packet pkt;
+    ASSERT_TRUE(ReadOnePacket(sock_a, dec_a, pkt));
+    ASSERT_EQ(pkt.msg_id, static_cast<uint16_t>(battle::S2C_MATCH_SUCCESS));
+    battle::S2CMatchSuccess match_a;
+    ASSERT_TRUE(match_a.ParseFromArray(pkt.body.data(), static_cast<int>(pkt.body.size())));
+
+    ASSERT_TRUE(ReadOnePacket(sock_b, dec_b, pkt));
+    ASSERT_EQ(pkt.msg_id, static_cast<uint16_t>(battle::S2C_MATCH_SUCCESS));
+    battle::S2CMatchSuccess match_b;
+    ASSERT_TRUE(match_b.ParseFromArray(pkt.body.data(), static_cast<int>(pkt.body.size())));
+
+    // 2. 从 S2CMatchSuccess 动态读取自己与对手的出生点（因多线程并发 JoinMatch 顺序不固定）
+    float my_x = 0.0f, my_y = 0.0f;
+    float opp_x = 0.0f, opp_y = 0.0f;
+    for (const auto& pi : match_b.players()) {
+        if (pi.player_id() == match_b.your_player_id()) {
+            my_x = pi.spawn_pos().x();
+            my_y = pi.spawn_pos().y();
+        } else {
+            opp_x = pi.spawn_pos().x();
+            opp_y = pi.spawn_pos().y();
+        }
+    }
+    const float aim_dx = opp_x - my_x;
+    const float aim_dy = opp_y - my_y;
+
+    // Shooter 一边朝对手移动一边连续开火，Target 站桩
+    uint32_t seq_b = 1;
+    bool got_over_a = false;
+    std::atomic<bool> got_over_b{false};
+    bool saw_damage = false;
+    battle::S2CGameOver over_a, over_b;
+
+    std::thread sender([&]() {
+        while (!got_over_b.load() && seq_b <= 150) {
+            battle::C2SPlayerInput in;
+            in.set_seq(seq_b++);
+            in.mutable_move_dir()->set_x(aim_dx);
+            in.mutable_move_dir()->set_y(aim_dy);
+            in.mutable_aim_dir()->set_x(aim_dx);
+            in.mutable_aim_dir()->set_y(aim_dy);
+            in.set_is_fire(true);
+            asio::error_code ec;
+            asio::write(sock_b, asio::buffer(*EncodePacket(battle::C2S_PLAYER_INPUT, in)), ec);
+            if (ec) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        }
+    });
+    struct ThreadJoiner {
+        std::thread& t;
+        std::atomic<bool>& stop;
+        ~ThreadJoiner() {
+            stop.store(true);
+            if (t.joinable()) {
+                t.join();
+            }
+        }
+    } joiner{sender, got_over_b};
+
+    while (!got_over_a || !got_over_b.load()) {
+        if (!got_over_a) {
+            ASSERT_TRUE(ReadOnePacket(sock_a, dec_a, pkt));
+            if (pkt.msg_id == static_cast<uint16_t>(battle::S2C_WORLD_SNAPSHOT)) {
+                battle::S2CWorldSnapshot snap;
+                ASSERT_TRUE(snap.ParseFromArray(pkt.body.data(), static_cast<int>(pkt.body.size())));
+                for (const auto& ps : snap.players()) {
+                    if (ps.player_id() == match_a.your_player_id() && ps.hp() < kPlayerHp) {
+                        saw_damage = true;
+                    }
+                }
+            } else if (pkt.msg_id == static_cast<uint16_t>(battle::S2C_GAME_OVER)) {
+                ASSERT_TRUE(over_a.ParseFromArray(pkt.body.data(), static_cast<int>(pkt.body.size())));
+                got_over_a = true;
+            }
+        }
+        if (!got_over_b.load()) {
+            ASSERT_TRUE(ReadOnePacket(sock_b, dec_b, pkt));
+            if (pkt.msg_id == static_cast<uint16_t>(battle::S2C_GAME_OVER)) {
+                ASSERT_TRUE(over_b.ParseFromArray(pkt.body.data(), static_cast<int>(pkt.body.size())));
+                got_over_b.store(true);
+            }
+        }
+    }
+    got_over_b.store(true);
+    if (sender.joinable()) {
+        sender.join();
+    }
+
+    EXPECT_TRUE(saw_damage);
+    EXPECT_EQ(over_a.winner_id(), match_b.your_player_id());
+    EXPECT_EQ(over_a.reason(), battle::REASON_LAST_ALIVE);
+    EXPECT_EQ(over_b.winner_id(), match_b.your_player_id());
+
+    // 3. 验证房间延迟销毁后房间数归零
+    for (int i = 0; i < 40 && Metrics::Instance().CurrentRooms() > 0; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_EQ(Metrics::Instance().CurrentRooms(), 0);
+    EXPECT_GE(Metrics::Instance().TotalMatches(), 1u);
+
+    // 4. 同一批连接不重连，直接再次发起匹配，验证状态已恢复 kLobby 可正常开启第二局
+    {
+        battle::C2SJoinMatch j1;
+        j1.set_player_name("Target");
+        asio::write(sock_a, asio::buffer(*EncodePacket(battle::C2S_JOIN_MATCH, j1)));
+
+        battle::C2SJoinMatch j2;
+        j2.set_player_name("Shooter");
+        asio::write(sock_b, asio::buffer(*EncodePacket(battle::C2S_JOIN_MATCH, j2)));
+    }
+
+    auto read_until_match = [&](asio::ip::tcp::socket& s, PacketDecoder& d,
+                                battle::S2CMatchSuccess& out) -> bool {
+        for (int i = 0; i < 20; ++i) {
+            if (!ReadOnePacket(s, d, pkt)) {
+                return false;
+            }
+            if (pkt.msg_id == static_cast<uint16_t>(battle::S2C_MATCH_SUCCESS)) {
+                return out.ParseFromArray(pkt.body.data(), static_cast<int>(pkt.body.size()));
+            }
+        }
+        return false;
+    };
+
+    battle::S2CMatchSuccess rematch_a, rematch_b;
+    ASSERT_TRUE(read_until_match(sock_a, dec_a, rematch_a));
+    ASSERT_TRUE(read_until_match(sock_b, dec_b, rematch_b));
+    EXPECT_GT(rematch_a.room_id(), match_a.room_id());
+    EXPECT_EQ(rematch_a.room_id(), rematch_b.room_id());
+    EXPECT_EQ(Metrics::Instance().CurrentRooms(), 1);
+
+    asio::error_code ec;
+    sock_a.close(ec);
+    sock_b.close(ec);
     room_mgr.StopAll();
     work.reset();
     server.Stop();

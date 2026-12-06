@@ -112,12 +112,53 @@ void BattleRoom::OnTick() {
         Broadcast(buf);
     }
 
+    // 4. 检查对局是否结束（击杀/掉线/平局 或 超过最大对局时长）
+    std::optional<GameOverInfo> over = world_.CheckGameOver();
+    if (!over.has_value() && world_.ServerTick() >= kMaxMatchTicks) {
+        over = world_.ForceTimeoutGameOver();
+    }
+
     const auto elapsed_us = std::chrono::duration_cast<std::chrono::microseconds>(
                                 std::chrono::steady_clock::now() - t0)
                                 .count();
     Metrics::Instance().RecordTickUs(static_cast<uint64_t>(elapsed_us));
 
-    // 4. 调度下一帧（Phase 4 将在此之前检查胜负与超时结算）
+    if (over.has_value()) {
+        finished_ = true;
+        timer_.cancel();
+
+        battle::S2CGameOver over_msg;
+        over_msg.set_winner_id(over->winner_id);
+        over_msg.set_reason(over->reason);
+        over_msg.set_total_ticks(over->total_ticks);
+        auto over_buf = EncodePacket(battle::S2C_GAME_OVER, over_msg);
+
+        // 先对每个 Session 调用 UnbindRoom()，再发送 S2C_GAME_OVER：
+        // 由于两者都是往同一个 Session strand post 任务（严格 FIFO），
+        // 这样可确保客户端收到 S2C_GAME_OVER 后立刻重匹配时，服务端状态已切回 kLobby。
+        for (const auto& [pid, wp] : players_) {
+            (void)pid;
+            if (auto session = wp.lock()) {
+                session->UnbindRoom();
+                if (over_buf) {
+                    session->Send(over_buf);
+                }
+            }
+        }
+        players_.clear();
+
+        LOG_INFO("BattleRoom " << room_id_ << " finished | winner=" << over->winner_id
+                 << " | reason=" << static_cast<int>(over->reason)
+                 << " | ticks=" << over->total_ticks);
+
+        // 通知 RoomManager 从房间表移除本房间（延迟销毁，禁止在 OnTick 内自杀）
+        if (on_finish_) {
+            on_finish_(room_id_);
+        }
+        return;
+    }
+
+    // 5. 未结束则调度下一帧
     ScheduleNextTick();
 }
 

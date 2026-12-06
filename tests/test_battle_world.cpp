@@ -81,5 +81,144 @@ TEST(BattleWorldMovementTest, DropsDuplicateOutOfOrderAndNormalizesSpeedHack) {
     EXPECT_NEAR(p->pos.x - start_x, kPlayerSpeed * kDt, 1e-4f);
 }
 
+TEST(BattleWorldCombatTest, FireCooldownSpawns3BulletsIn20Ticks) {
+    BattleWorld world;
+    world.AddPlayer(1, "p1", 0, 2);  // (25, 50)
+    // 只有 1 名玩家时只测子弹生成与冷却；为了不让子弹中途打到别人，不加第 2 名玩家
+    uint32_t seq = 1;
+    for (int t = 0; t < 20; ++t) {
+        world.QueueInput(1, PlayerInput{seq++, {0.0f, 0.0f}, {1.0f, 0.0f}, true});
+        world.Step();
+        if (t == 0) {
+            EXPECT_EQ(world.Bullets().size(), 1u);  // 第 0 Tick 第 1 颗
+        } else if (t == 7) {
+            EXPECT_EQ(world.Bullets().size(), 1u);  // 第 7 Tick 仍在冷却
+        } else if (t == 8) {
+            EXPECT_EQ(world.Bullets().size(), 2u);  // 第 8 Tick 第 2 颗
+        } else if (t == 15) {
+            EXPECT_EQ(world.Bullets().size(), 2u);
+        } else if (t == 16) {
+            EXPECT_EQ(world.Bullets().size(), 3u);  // 第 16 Tick 第 3 颗
+        }
+    }
+    EXPECT_EQ(world.Bullets().size(), 3u);
+    // 确保子弹不会命中发射者本人
+    EXPECT_EQ(world.FindPlayer(1)->hp, kPlayerHp);
+}
+
+TEST(BattleWorldCombatTest, BulletExpiresAfterTtlAndOutOfBounds) {
+    // 1. TTL 测试：从 (25,50) 向右射出，59 Tick 后仍在场，第 60 Tick 消失
+    {
+        BattleWorld world;
+        world.AddPlayer(1, "p1", 0, 2);
+        world.QueueInput(1, PlayerInput{1, {0.0f, 0.0f}, {1.0f, 0.0f}, true});
+        world.Step();  // Tick 1: 已飞行 1 步，剩余 ttl = 59
+        ASSERT_EQ(world.Bullets().size(), 1u);
+
+        for (uint32_t i = 1; i < kBulletTtlTicks - 1; ++i) {
+            world.Step();
+        }
+        EXPECT_EQ(world.Bullets().size(), 1u);  // 第 59 Tick 仍存在
+        world.Step();
+        EXPECT_TRUE(world.Bullets().empty());   // 第 60 Tick TTL 归零消失
+    }
+
+    // 2. 出界测试：从 (25,50) 向左射出，飞行约 28 Tick 即超过 x < 0 出界销毁
+    {
+        BattleWorld world;
+        world.AddPlayer(1, "p1", 0, 2);
+        world.QueueInput(1, PlayerInput{1, {0.0f, 0.0f}, {-1.0f, 0.0f}, true});
+        for (int i = 0; i < 30; ++i) {
+            world.Step();
+        }
+        EXPECT_TRUE(world.Bullets().empty());
+    }
+}
+
+TEST(BattleWorldCombatTest, HitReducesHpAndFiveHitsKillWinner) {
+    BattleWorld world;
+    world.AddPlayer(1, "shooter", 0, 2);  // (25, 50)
+    world.AddPlayer(2, "target", 1, 2);   // (75, 50)
+
+    // 先让 shooter 走到距离 target 约 10 单位处（x ≈ 65）
+    uint32_t seq = 1;
+    for (int i = 0; i < 133; ++i) {
+        world.QueueInput(1, PlayerInput{seq++, {1.0f, 0.0f}, {1.0f, 0.0f}, false});
+        world.Step();
+    }
+    EXPECT_NEAR(world.FindPlayer(1)->pos.x, 64.9f, 0.2f);
+
+    // 停止移动，瞄准 (1,0) 开火一枪
+    world.QueueInput(1, PlayerInput{seq++, {0.0f, 0.0f}, {1.0f, 0.0f}, true});
+    world.Step();
+    ASSERT_EQ(world.Bullets().size(), 1u);
+
+    // 飞行约 10~12 Tick 内命中，target HP 减 20，子弹消失
+    bool hit = false;
+    for (int i = 0; i < 15; ++i) {
+        world.Step();
+        if (world.FindPlayer(2)->hp == kPlayerHp - kBulletDamage) {
+            hit = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(hit);
+    EXPECT_TRUE(world.Bullets().empty());
+    EXPECT_FALSE(world.CheckGameOver().has_value());
+
+    // 再按住开火直到击杀（总共 5 次命中）
+    for (int i = 0; i < 60; ++i) {
+        world.QueueInput(1, PlayerInput{seq++, {0.0f, 0.0f}, {1.0f, 0.0f}, true});
+        world.Step();
+        if (world.CheckGameOver().has_value()) {
+            break;
+        }
+    }
+
+    auto over = world.CheckGameOver();
+    ASSERT_TRUE(over.has_value());
+    EXPECT_EQ(over->winner_id, 1u);
+    EXPECT_EQ(over->reason, battle::REASON_LAST_ALIVE);
+    EXPECT_FALSE(world.FindPlayer(2)->alive);
+    EXPECT_EQ(world.FindPlayer(2)->hp, 0);
+}
+
+TEST(BattleWorldCombatTest, SimultaneousKillResultsInDraw) {
+    BattleWorld world;
+    world.AddPlayer(1, "p1", 0, 2);  // (25, 50)
+    world.AddPlayer(2, "p2", 1, 2);  // (75, 50)
+
+    uint32_t s1 = 1;
+    uint32_t s2 = 1;
+    // 双方同时按住开火互相射击，将在同一 Tick 同时发射第 5 颗并同归于尽
+    std::optional<GameOverInfo> over;
+    for (int i = 0; i < 120; ++i) {
+        world.QueueInput(1, PlayerInput{s1++, {0.0f, 0.0f}, {1.0f, 0.0f}, true});
+        world.QueueInput(2, PlayerInput{s2++, {0.0f, 0.0f}, {-1.0f, 0.0f}, true});
+        world.Step();
+        over = world.CheckGameOver();
+        if (over.has_value()) {
+            break;
+        }
+    }
+
+    ASSERT_TRUE(over.has_value());
+    EXPECT_EQ(over->winner_id, 0u);
+    EXPECT_EQ(over->reason, battle::REASON_DRAW);
+}
+
+TEST(BattleWorldCombatTest, RemovePlayerTriggersOpponentLeft) {
+    BattleWorld world;
+    world.AddPlayer(1, "p1", 0, 2);
+    world.AddPlayer(2, "p2", 1, 2);
+    world.Step();
+
+    EXPECT_TRUE(world.RemovePlayer(2));
+    auto over = world.CheckGameOver();
+    ASSERT_TRUE(over.has_value());
+    EXPECT_EQ(over->winner_id, 1u);
+    EXPECT_EQ(over->reason, battle::REASON_OPPONENT_LEFT);
+}
+
 }  // namespace
 }  // namespace bs

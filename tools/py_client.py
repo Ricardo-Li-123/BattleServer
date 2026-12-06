@@ -155,6 +155,60 @@ def run_multi50_scenario(host: str, port: int) -> None:
     print(f"[PASS] multi50 scenario: {num_clients} concurrent connections echoed and closed.")
 
 
+def run_match_pair_scenario(host: str, port: int) -> None:
+    """Phase 3 验收：两个客户端加入匹配 -> 收到 S2C_MATCH_SUCCESS -> 统计 25 帧快照间隔均值 ~50ms 且 tick 连续。"""
+    s1 = socket.create_connection((host, port), timeout=5.0)
+    s2 = socket.create_connection((host, port), timeout=5.0)
+    try:
+        s1.sendall(encode_packet(battle_pb2.C2S_JOIN_MATCH, battle_pb2.C2SJoinMatch(player_name="Py1")))
+        s2.sendall(encode_packet(battle_pb2.C2S_JOIN_MATCH, battle_pb2.C2SJoinMatch(player_name="Py2")))
+
+        dec1, dec2 = StreamDecoder(), StreamDecoder()
+        mid1, body1 = recv_one_packet(s1, dec1)
+        mid2, body2 = recv_one_packet(s2, dec2)
+        assert mid1 == battle_pb2.S2C_MATCH_SUCCESS and mid2 == battle_pb2.S2C_MATCH_SUCCESS
+
+        m1 = battle_pb2.S2CMatchSuccess()
+        m1.ParseFromString(body1)
+        m2 = battle_pb2.S2CMatchSuccess()
+        m2.ParseFromString(body2)
+        assert m1.room_id == m2.room_id and m1.your_player_id != m2.your_player_id
+
+        # 发送一条输入并接收 25 帧快照，统计相邻到达间隔
+        inp = battle_pb2.C2SPlayerInput(
+            seq=1,
+            move_dir=battle_pb2.Vec2(x=1.0, y=0.0),
+            aim_dir=battle_pb2.Vec2(x=1.0, y=0.0),
+            is_fire=False,
+        )
+        s1.sendall(encode_packet(battle_pb2.C2S_PLAYER_INPUT, inp))
+
+        timestamps = []
+        ticks = []
+        for _ in range(25):
+            mid, body = recv_one_packet(s1, dec1)
+            assert mid == battle_pb2.S2C_WORLD_SNAPSHOT
+            snap = battle_pb2.S2CWorldSnapshot()
+            snap.ParseFromString(body)
+            timestamps.append(time.perf_counter())
+            ticks.append(snap.server_tick)
+
+        # 检查 server_tick 严格连续
+        for i in range(1, len(ticks)):
+            assert ticks[i] == ticks[i - 1] + 1, f"tick gap: {ticks[i-1]} -> {ticks[i]}"
+
+        intervals_ms = [(timestamps[i] - timestamps[i - 1]) * 1000.0 for i in range(1, len(timestamps))]
+        avg_ms = sum(intervals_ms) / len(intervals_ms)
+        assert 45.0 <= avg_ms <= 55.0, f"avg snapshot interval out of range: {avg_ms:.2f}ms"
+        print(
+            f"[PASS] match_pair scenario: room={m1.room_id}, "
+            f"ticks={ticks[0]}..{ticks[-1]} continuous, avg_interval={avg_ms:.2f}ms"
+        )
+    finally:
+        s1.close()
+        s2.close()
+
+
 def run_interactive(host: str, port: int) -> None:
     """简易交互模式：输入 hb 发送心跳，输入 quit 退出。"""
     sock = socket.create_connection((host, port), timeout=5.0)
@@ -207,7 +261,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=9000)
     parser.add_argument(
         "--scenario",
-        choices=["interactive", "sticky", "half", "multi50"],
+        choices=["interactive", "sticky", "half", "multi50", "match_pair"],
         default="interactive",
     )
     args = parser.parse_args()
@@ -218,6 +272,8 @@ def main() -> None:
         run_half_scenario(args.host, args.port)
     elif args.scenario == "multi50":
         run_multi50_scenario(args.host, args.port)
+    elif args.scenario == "match_pair":
+        run_match_pair_scenario(args.host, args.port)
     else:
         run_interactive(args.host, args.port)
 

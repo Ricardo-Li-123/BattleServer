@@ -3,8 +3,8 @@
 #
 # 目标划分：
 #   - battle_proto   : Protobuf 自动生成的协议 C++ 代码
-#   - bs_core        : 公共基础库（common + protocol [+ 后续 battle]）
-#   - bs_server_lib  : 服务端网络与调度库（network + server 路由 [+ 后续 room]）
+#   - bs_core        : 公共基础库（common + protocol + battle 纯战斗逻辑）
+#   - bs_server_lib  : 服务端网络与调度库（network + room + server 路由）
 #   - battle_server  : 服务端可执行程序
 #   - bs_tests       : 单元测试与集成测试
 # ==============================================================================
@@ -58,11 +58,13 @@ protobuf_generate(TARGET battle_proto LANGUAGE cpp
                   IMPORT_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/proto
                   PROTOC_OUT_DIR ${GEN_DIR})
 
-# ---------- 4. 核心基础库 bs_core (common + protocol) ----------
+# ---------- 4. 核心基础库 bs_core (common + protocol + battle) ----------
 add_library(bs_core STATIC
     src/common/Log.cpp
     src/common/Metrics.cpp
     src/protocol/PacketCodec.cpp
+    src/battle/Physics.cpp
+    src/battle/BattleWorld.cpp
 )
 target_include_directories(bs_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(bs_core PUBLIC battle_proto common_settings)
@@ -72,6 +74,8 @@ add_library(bs_server_lib STATIC
     src/network/Session.cpp
     src/network/SessionManager.cpp
     src/network/TcpServer.cpp
+    src/room/BattleRoom.cpp
+    src/room/RoomManager.cpp
     src/server/MessageDispatcher.cpp
 )
 target_link_libraries(bs_server_lib PUBLIC bs_core asio::asio Threads::Threads common_settings)
@@ -84,6 +88,8 @@ target_link_libraries(battle_server PRIVATE bs_server_lib)
 add_executable(bs_tests
     tests/test_codec.cpp
     tests/test_safe_queue.cpp
+    tests/test_physics.cpp
+    tests/test_battle_world.cpp
     tests/test_integration.cpp
 )
 target_link_libraries(bs_tests PRIVATE bs_server_lib GTest::gtest_main)

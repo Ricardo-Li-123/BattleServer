@@ -32,6 +32,7 @@
 #include "common/Log.h"
 #include "common/Metrics.h"
 #include "network/TcpServer.h"
+#include "room/RoomManager.h"
 #include "server/MessageDispatcher.h"
 
 namespace {
@@ -106,12 +107,16 @@ int main(int argc, char* argv[]) {
     // work_guard 保证即使暂时没有连接或异步操作，io.run() 也不会立刻返回退出
     auto work_guard = asio::make_work_guard(io);
 
-    bs::MessageDispatcher dispatcher;
+    bs::RoomManager room_manager(io);
+    bs::MessageDispatcher dispatcher(&room_manager);
     bs::TcpServer server(
         io,
         cfg.port,
         [&dispatcher](const std::shared_ptr<bs::Session>& session, const bs::Packet& pkt) {
             dispatcher.Dispatch(session, pkt);
+        },
+        [&room_manager](uint32_t closed_id, bs::CloseReason /*reason*/) {
+            room_manager.OnSessionClosed(closed_id);
         });
 
     if (!server.StartListen()) {
@@ -143,6 +148,7 @@ int main(int argc, char* argv[]) {
         LOG_INFO("Received signal " << sig << ", shutting down gracefully...");
         stopping.store(true);
         metrics_timer.cancel();
+        room_manager.StopAll();
         server.Stop();
         // 释放 work_guard，让 io.run() 在所有剩余关闭回调处理完毕后自然退出
         work_guard.reset();

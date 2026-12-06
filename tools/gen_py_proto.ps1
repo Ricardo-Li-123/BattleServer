@@ -1,4 +1,4 @@
-﻿# 使用 vcpkg 安装的 protoc 为 Python 联调客户端生成 battle_pb2.py
+# 使用 vcpkg 安装的 protoc 为 Python 联调客户端生成 battle_pb2.py
 $ErrorActionPreference = "Stop"
 
 $RootDir = Split-Path -Parent $PSScriptRoot

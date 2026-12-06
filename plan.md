@@ -623,19 +623,19 @@ WSL:     cmake --preset linux-asan && cmake --build --preset linux-asan && ctest
 ### Phase 3：匹配与房间框架（Day 3）
 
 **任务：**
-- [ ] `battle/Entity.h`、`battle/Physics.h/.cpp`（Vec2 运算、`SanitizeInput`、钳制、碰撞判定），本阶段先实现移动相关。
-- [ ] `battle/BattleWorld`：`AddPlayer/RemovePlayer/QueueInput/Step(仅移动)/BuildSnapshot`。
-- [ ] `room/RoomEvent.h`、`room/BattleRoom`（strand、防漂移定时器、事件队列、快照广播、Stop）。
-- [ ] `room/RoomManager`（第 5.4 节：匹配、取消、断线清理、房间表、延迟销毁）。
-- [ ] Dispatcher 接入 `C2S_JOIN_MATCH` / `C2S_CANCEL_MATCH` / `C2S_PLAYER_INPUT`，按 5.2 合法性表过滤。
-- [ ] Session 关闭时投递 `LeaveEvent` 与 `OnSessionClosed`（第 3.3 节）。
-- [ ] `tests/test_physics.cpp`：归一化、NaN/Inf 丢弃、零向量 aim 沿用、边界钳制。
-- [ ] `tests/test_battle_world.cpp`（移动部分）：
+- [x] `battle/Entity.h`、`battle/Physics.h/.cpp`（Vec2 运算、`SanitizeInput`、钳制、碰撞判定），本阶段先实现移动相关。
+- [x] `battle/BattleWorld`：`AddPlayer/RemovePlayer/QueueInput/Step(仅移动)/BuildSnapshot`。
+- [x] `room/RoomEvent.h`、`room/BattleRoom`（strand、防漂移定时器、事件队列、快照广播、Stop）。
+- [x] `room/RoomManager`（第 5.4 节：匹配、取消、断线清理、房间表、延迟销毁）。
+- [x] Dispatcher 接入 `C2S_JOIN_MATCH` / `C2S_CANCEL_MATCH` / `C2S_PLAYER_INPUT`，按 5.2 合法性表过滤。
+- [x] Session 关闭时投递 `LeaveEvent` 与 `OnSessionClosed`（第 3.3 节）。
+- [x] `tests/test_physics.cpp`：归一化、NaN/Inf 丢弃、零向量 aim 沿用、边界钳制。
+- [x] `tests/test_battle_world.cpp`（移动部分）：
   - 连续 20 条 `move=(1,0)` 输入 → 20 Tick 后 x 增加 6.0（误差 < 1e-4）；
   - 一次塞入 10 条输入 → 缓冲只保留 4 条，且每 Tick 只走一步；
   - 无输入时沿用上次 move_dir；`last_processed_seq` 正确；
   - 重复/乱序 seq 被丢弃；`move=(100,0)` 被归一化。
-- [ ] Metrics 增加房间数、Tick 耗时直方图。
+- [x] Metrics 增加房间数、Tick 耗时直方图。
 
 **验收：**
 - 两个 `py_client` 加入匹配 → 都收到 `S2C_MATCH_SUCCESS`，之后持续收到快照；客户端统计相邻快照到达间隔均值 50ms ± 5ms，且 `server_tick` 连续无跳号。

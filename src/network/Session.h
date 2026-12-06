@@ -31,6 +31,8 @@
 
 namespace bs {
 
+class BattleRoom;
+
 class Session : public std::enable_shared_from_this<Session> {
 public:
     enum class State {
@@ -68,6 +70,11 @@ public:
     State GetState() const { return state_; }
     void SetState(State s) { state_ = s; }
 
+    /// 绑定/解绑战斗房间（线程安全，内部 post 到 Session strand）
+    void BindRoom(std::weak_ptr<BattleRoom> room);
+    void UnbindRoom();
+    std::weak_ptr<BattleRoom> GetRoom() const { return room_; }
+
     uint32_t Id() const { return id_; }
 
 private:
@@ -89,6 +96,7 @@ private:
     uint64_t idle_timeout_ms_;
 
     State state_ = State::kLobby;
+    std::weak_ptr<BattleRoom> room_;
     uint64_t last_recv_ms_ = 0;
 
     std::array<uint8_t, kReadBufferSize> read_buf_{};

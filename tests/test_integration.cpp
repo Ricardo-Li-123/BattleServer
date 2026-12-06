@@ -29,6 +29,7 @@
 #include "common/Metrics.h"
 #include "network/TcpServer.h"
 #include "protocol/PacketCodec.h"
+#include "room/RoomManager.h"
 #include "server/MessageDispatcher.h"
 
 namespace bs {
@@ -190,6 +191,115 @@ TEST_F(NetworkIntegrationTest, OversizedBodyLenClosesConnection) {
     EXPECT_EQ(Metrics::Instance().CurrentConnections(), 0);
     EXPECT_GE(Metrics::Instance().CloseCount(CloseReason::kProtocolError), 1u);
 
+    work.reset();
+    server.Stop();
+}
+
+TEST_F(NetworkIntegrationTest, MatchCancelDisconnectAndSnapshotFlow) {
+    asio::io_context server_io;
+    auto work = asio::make_work_guard(server_io);
+    RoomManager room_mgr(server_io);
+    MessageDispatcher dispatcher(&room_mgr);
+
+    TcpServer server(
+        server_io,
+        0,
+        [&dispatcher](const std::shared_ptr<Session>& s, const Packet& p) {
+            dispatcher.Dispatch(s, p);
+        },
+        [&room_mgr](uint32_t closed_id, CloseReason /*reason*/) {
+            room_mgr.OnSessionClosed(closed_id);
+        });
+    ASSERT_TRUE(server.StartListen());
+    server.StartThreads(2);
+
+    const auto ep = asio::ip::tcp::endpoint(asio::ip::make_address("127.0.0.1"), server.Port());
+    asio::io_context client_io;
+
+    // 1. 客户端 A 加入匹配后取消匹配，客户端 B 加入匹配，不应成团
+    asio::ip::tcp::socket sock_a(client_io);
+    sock_a.connect(ep);
+    {
+        battle::C2SJoinMatch join;
+        join.set_player_name("Alice");
+        asio::write(sock_a, asio::buffer(*EncodePacket(battle::C2S_JOIN_MATCH, join)));
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+
+        battle::C2SCancelMatch cancel;
+        asio::write(sock_a, asio::buffer(*EncodePacket(battle::C2S_CANCEL_MATCH, cancel)));
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    }
+
+    asio::ip::tcp::socket sock_b(client_io);
+    sock_b.connect(ep);
+    {
+        battle::C2SJoinMatch join;
+        join.set_player_name("Bob");
+        asio::write(sock_b, asio::buffer(*EncodePacket(battle::C2S_JOIN_MATCH, join)));
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    EXPECT_EQ(Metrics::Instance().CurrentRooms(), 0);
+
+    // 2. Alice 再次加入匹配 -> 双方应收到 S2C_MATCH_SUCCESS，并开始收到连续快照
+    {
+        battle::C2SJoinMatch join;
+        join.set_player_name("Alice");
+        asio::write(sock_a, asio::buffer(*EncodePacket(battle::C2S_JOIN_MATCH, join)));
+    }
+
+    PacketDecoder dec_a, dec_b;
+    Packet pkt;
+    ASSERT_TRUE(ReadOnePacket(sock_a, dec_a, pkt));
+    EXPECT_EQ(pkt.msg_id, static_cast<uint16_t>(battle::S2C_MATCH_SUCCESS));
+    battle::S2CMatchSuccess match_a;
+    ASSERT_TRUE(match_a.ParseFromArray(pkt.body.data(), static_cast<int>(pkt.body.size())));
+
+    ASSERT_TRUE(ReadOnePacket(sock_b, dec_b, pkt));
+    EXPECT_EQ(pkt.msg_id, static_cast<uint16_t>(battle::S2C_MATCH_SUCCESS));
+    battle::S2CMatchSuccess match_b;
+    ASSERT_TRUE(match_b.ParseFromArray(pkt.body.data(), static_cast<int>(pkt.body.size())));
+    EXPECT_EQ(match_a.room_id(), match_b.room_id());
+    EXPECT_NE(match_a.your_player_id(), match_b.your_player_id());
+    EXPECT_EQ(Metrics::Instance().CurrentRooms(), 1);
+
+    // Alice 发送一条移动输入，等待 3 帧快照并验证 tick 连续递增
+    {
+        battle::C2SPlayerInput in;
+        in.set_seq(1);
+        in.mutable_move_dir()->set_x(1.0f);
+        in.mutable_aim_dir()->set_x(1.0f);
+        asio::write(sock_a, asio::buffer(*EncodePacket(battle::C2S_PLAYER_INPUT, in)));
+    }
+
+    uint64_t prev_tick = 0;
+    for (int i = 0; i < 3; ++i) {
+        ASSERT_TRUE(ReadOnePacket(sock_a, dec_a, pkt));
+        EXPECT_EQ(pkt.msg_id, static_cast<uint16_t>(battle::S2C_WORLD_SNAPSHOT));
+        battle::S2CWorldSnapshot snap;
+        ASSERT_TRUE(snap.ParseFromArray(pkt.body.data(), static_cast<int>(pkt.body.size())));
+        EXPECT_EQ(snap.server_tick(), prev_tick + 1);
+        prev_tick = snap.server_tick();
+    }
+
+    // 3. Bob 断开连接 -> Alice 应收到 S2C_PLAYER_LEFT
+    asio::error_code ec;
+    sock_b.close(ec);
+
+    bool got_player_left = false;
+    for (int i = 0; i < 10; ++i) {
+        ASSERT_TRUE(ReadOnePacket(sock_a, dec_a, pkt));
+        if (pkt.msg_id == static_cast<uint16_t>(battle::S2C_PLAYER_LEFT)) {
+            battle::S2CPlayerLeft left;
+            ASSERT_TRUE(left.ParseFromArray(pkt.body.data(), static_cast<int>(pkt.body.size())));
+            EXPECT_EQ(left.player_id(), match_b.your_player_id());
+            got_player_left = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(got_player_left);
+
+    sock_a.close(ec);
+    room_mgr.StopAll();
     work.reset();
     server.Stop();
 }

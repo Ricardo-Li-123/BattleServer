@@ -9,6 +9,8 @@
 
 #include "common/Log.h"
 #include "common/Time.h"
+#include "room/BattleRoom.h"
+#include "room/RoomEvent.h"
 
 namespace bs {
 
@@ -52,6 +54,32 @@ void Session::Close(CloseReason reason) {
     auto self = shared_from_this();
     asio::post(socket_.get_executor(), [self, reason]() {
         self->CloseInStrand(reason);
+    });
+}
+
+void Session::BindRoom(std::weak_ptr<BattleRoom> room) {
+    auto self = shared_from_this();
+    asio::post(socket_.get_executor(), [self, room = std::move(room)]() mutable {
+        if (self->state_ == State::kClosed) {
+            // 若在 BindRoom 投递期间连接恰好已关闭，补发一次 LeaveEvent 通知房间
+            if (auto r = room.lock()) {
+                r->PushEvent(LeaveEvent{self->id_});
+            }
+            return;
+        }
+        self->room_ = std::move(room);
+        self->state_ = State::kInBattle;
+    });
+}
+
+void Session::UnbindRoom() {
+    auto self = shared_from_this();
+    asio::post(socket_.get_executor(), [self]() {
+        if (self->state_ == State::kClosed) {
+            return;
+        }
+        self->room_.reset();
+        self->state_ = State::kLobby;
     });
 }
 
@@ -207,6 +235,12 @@ void Session::CloseInStrand(CloseReason reason) {
         return;  // 幂等保护：只执行一次清理
     }
     state_ = State::kClosed;
+
+    // 显式通知所属战斗房间该玩家已掉线（替代不可靠的 weak_ptr::lock() 检测）
+    if (auto r = room_.lock()) {
+        r->PushEvent(LeaveEvent{id_});
+    }
+    room_.reset();
 
     asio::error_code ec;
     idle_timer_.cancel();

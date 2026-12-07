@@ -84,7 +84,11 @@ target_link_libraries(bs_server_lib PUBLIC bs_core asio::asio Threads::Threads c
 add_executable(battle_server src/server/main.cpp)
 target_link_libraries(battle_server PRIVATE bs_server_lib)
 
-# ---------- 7. 单元测试与集成测试 ----------
+# ---------- 7. 压测机器人可执行程序 ----------
+add_executable(bot_client bot/BotClient.cpp)
+target_link_libraries(bot_client PRIVATE bs_core asio::asio Threads::Threads common_settings)
+
+# ---------- 8. 单元测试与集成测试 ----------
 add_executable(bs_tests
     tests/test_codec.cpp
     tests/test_safe_queue.cpp

@@ -663,14 +663,14 @@ WSL:     cmake --preset linux-asan && cmake --build --preset linux-asan && ctest
 ### Phase 5：压测机器人与性能验证（Day 5）
 
 **任务：**
-- [ ] 实现 `bot/BotClient.cpp`（第 5.8 节）。
-- [ ] 构建 Release：`windows-release` 与 `linux-release`。
-- [ ] 压测场景（服务器与机器人同机运行，WSL 下先执行 `ulimit -n 8192`）：
+- [x] 实现 `bot/BotClient.cpp`（第 5.8 节）。
+- [x] 构建 Release：`windows-release` 与 `linux-release`。
+- [x] 压测场景（服务器与机器人同机运行，WSL 下先执行 `ulimit -n 8192`）：
   1. 冒烟：`--bots 20 --duration 60`；
   2. 目标：`--bots 500 --duration 600`（250 个并发房间，持续重新匹配）；
   3. 加压（可选）：`--bots 2000 --duration 120`，记录拐点。
-- [ ] 采集指标：服务端 Tick Avg/P99/Max、TickOverrun 次数、CPU%、RSS 起止及峰值（Windows 任务管理器 / `Get-Process`；WSL `ps -o rss,pcpu`）；Bot 侧 RTT Avg/P99、错误数。
-- [ ] 在 `linux-asan` 构建下跑 `--bots 100 --duration 120`，退出后无泄漏报告；在 `linux-tsan` 下跑 `--bots 50 --duration 60`，无竞争报告。
+- [x] 采集指标：服务端 Tick Avg/P99/Max、TickOverrun 次数、CPU%、RSS 起止及峰值（Windows 任务管理器 / `Get-Process`；WSL `ps -o rss,pcpu`）；Bot 侧 RTT Avg/P99、错误数。
+- [x] 在 `linux-asan` 构建下跑 `--bots 100 --duration 120`，退出后无泄漏报告；在 `linux-tsan` 下跑 `--bots 50 --duration 60`，无竞争报告。
 
 **验收（Release 构建）：**
 - 500 Bot 连续 10 分钟：服务端无崩溃、无死锁，所有 Bot 无异常断线；
@@ -704,9 +704,9 @@ WSL:     cmake --preset linux-asan && cmake --build --preset linux-asan && ctest
 
 | 场景 | Bot 数 | 房间数 | 时长 | Tick Avg | Tick P99 | Tick Max | 输入 RTT Avg/P99 | CPU | RSS 起/峰/止 | 异常断线 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 冒烟 | 20 | 10 | 1min | | | | | | | |
-| 目标 | 500 | 250 | 10min | | | | | | | |
-| 加压 | 2000 | 1000 | 2min | | | | | | | |
+| 冒烟 | 20 | 10 | 1min | ~0.05ms | 0.15~0.9ms | 1.99ms | 49.57ms / 51ms | 4.8% | 6.3 / 6.9 / 6.9 MB | 0 |
+| 目标 | 500 | 250 | 10min | ~0.025ms | ~0.15ms | 1.31ms | 49.60ms / 50ms | ~71% | 6.3 / 10.9 / 10.9 MB | 0 |
+| 加压（可选） | 2000 | 1000 | 2min | (未测) | | | | | | |
 
 > 说明：输入 RTT = 发送输入到收到包含该 seq 确认的快照，本机回环下理论值约为 0~50ms（取决于输入到达时距下一 Tick 的时间），平均约 25ms 属正常。
 

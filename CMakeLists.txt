@@ -62,6 +62,7 @@ protobuf_generate(TARGET battle_proto LANGUAGE cpp
 add_library(bs_core STATIC
     src/common/Log.cpp
     src/common/Metrics.cpp
+    src/protocol/BufferPool.cpp
     src/protocol/PacketCodec.cpp
     src/battle/Physics.cpp
     src/battle/BattleWorld.cpp
@@ -92,6 +93,7 @@ target_link_libraries(bot_client PRIVATE bs_core asio::asio Threads::Threads com
 add_executable(bs_tests
     tests/test_codec.cpp
     tests/test_safe_queue.cpp
+    tests/test_object_pool.cpp
     tests/test_physics.cpp
     tests/test_battle_world.cpp
     tests/test_integration.cpp

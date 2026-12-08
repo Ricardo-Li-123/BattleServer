@@ -26,6 +26,8 @@
 
 #include <google/protobuf/message_lite.h>
 
+#include "protocol/BufferPool.h"
+
 namespace bs {
 
 /// 解码后的单个完整数据包（已剥离 6 字节包头）
@@ -33,12 +35,6 @@ struct Packet {
     uint16_t msg_id = 0;         // 消息号（对应 battle::MsgID）
     std::vector<uint8_t> body;   // Protobuf 序列化后的原始二进制负载
 };
-
-// 发送缓冲区使用 shared_ptr<const Buffer>：
-// 房间广播世界快照时，只需调用一次 EncodePacket() 生成一份不可变缓冲区，
-// 然后把同一个 BufferPtr 传给所有玩家的 Session::Send()，避免为每个玩家重复拷贝和序列化。
-using Buffer = std::vector<uint8_t>;
-using BufferPtr = std::shared_ptr<const Buffer>;
 
 /// 流式二进制帧解码器（纯内存状态机，不依赖 Asio，便于独立单元测试）。
 /// 每个客户端连接（Session）各自持有一个 PacketDecoder 实例。

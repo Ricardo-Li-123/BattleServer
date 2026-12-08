@@ -111,7 +111,7 @@ void PacketDecoder::Compact() {
 }
 
 BufferPtr EncodePacket(uint16_t msg_id, const google::protobuf::MessageLite& msg) {
-    // 先询问 Protobuf 序列化需要多少字节，从而一次性分配精确大小的 Buffer
+    // 先询问 Protobuf 序列化需要多少字节，从而一次性从缓冲池申请精确大小的 Buffer
     const size_t body_len = msg.ByteSizeLong();
     if (body_len > kMaxBodyLen) {
         LOG_ERROR("EncodePacket body_len=" << body_len
@@ -119,34 +119,36 @@ BufferPtr EncodePacket(uint16_t msg_id, const google::protobuf::MessageLite& msg
         return nullptr;
     }
 
-    auto buf = std::make_shared<Buffer>(kPacketHeaderSize + body_len);
+    PooledBuffer* node = BufferPool::Instance().Acquire(kPacketHeaderSize + body_len);
+    uint8_t* dst = node->data.data();
 
     // 写入 6 字节大端包头
-    WriteUint32BE(buf->data(), static_cast<uint32_t>(body_len));
-    WriteUint16BE(buf->data() + 4, msg_id);
+    WriteUint32BE(dst, static_cast<uint32_t>(body_len));
+    WriteUint16BE(dst + 4, msg_id);
 
     // 将 Protobuf 对象直接序列化到包头后面的连续内存中（空消息如 C2SCancelMatch 长度为 0，跳过）
     if (body_len > 0) {
-        if (!msg.SerializeToArray(buf->data() + kPacketHeaderSize,
-                                  static_cast<int>(body_len))) {
+        if (!msg.SerializeToArray(dst + kPacketHeaderSize, static_cast<int>(body_len))) {
             LOG_ERROR("EncodePacket SerializeToArray failed for msg_id=" << msg_id);
+            BufferPool::Instance().Release(node);
             return nullptr;
         }
     }
-    return buf;
+    return BufferPtr(node);
 }
 
 BufferPtr EncodeRaw(uint16_t msg_id, const uint8_t* body, size_t len) {
     if (len > kMaxBodyLen) {
         return nullptr;
     }
-    auto buf = std::make_shared<Buffer>(kPacketHeaderSize + len);
-    WriteUint32BE(buf->data(), static_cast<uint32_t>(len));
-    WriteUint16BE(buf->data() + 4, msg_id);
+    PooledBuffer* node = BufferPool::Instance().Acquire(kPacketHeaderSize + len);
+    uint8_t* dst = node->data.data();
+    WriteUint32BE(dst, static_cast<uint32_t>(len));
+    WriteUint16BE(dst + 4, msg_id);
     if (len > 0 && body != nullptr) {
-        std::memcpy(buf->data() + kPacketHeaderSize, body, len);
+        std::memcpy(dst + kPacketHeaderSize, body, len);
     }
-    return buf;
+    return BufferPtr(node);
 }
 
 }  // namespace bs

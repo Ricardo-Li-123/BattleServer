@@ -21,6 +21,7 @@
 
 #include "battle.pb.h"
 #include "battle/Entity.h"
+#include "common/ObjectPool.h"
 
 namespace bs {
 
@@ -32,6 +33,11 @@ struct GameOverInfo {
 
 class BattleWorld {
 public:
+    BattleWorld() = default;
+    ~BattleWorld();
+
+    BattleWorld(const BattleWorld&) = delete;
+    BattleWorld& operator=(const BattleWorld&) = delete;
     /// 按玩家序号在地图中心圆周上均匀分配出生点，并初始化朝向地图中心
     const PlayerEntity& AddPlayer(uint32_t player_id,
                                   std::string player_name,
@@ -58,7 +64,7 @@ public:
 
     const PlayerEntity* FindPlayer(uint32_t player_id) const;
     size_t PlayerCount() const { return players_.size(); }
-    const std::vector<BulletEntity>& Bullets() const { return bullets_; }
+    const std::vector<BulletEntity*>& Bullets() const { return bullets_; }
     uint64_t ServerTick() const { return server_tick_; }
 
 private:
@@ -69,7 +75,9 @@ private:
 
     // 使用有序 map 按 player_id 升序存储，保证每次遍历和快照输出顺序完全确定
     std::map<uint32_t, PlayerEntity> players_;
-    std::vector<BulletEntity> bullets_;
+    // 子弹实体从专属对象池借用，避免高频 new/delete 与大结构体搬移
+    ObjectPool<BulletEntity, 64> bullet_pool_;
+    std::vector<BulletEntity*> bullets_;
 };
 
 }  // namespace bs

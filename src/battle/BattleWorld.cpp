@@ -15,6 +15,14 @@ constexpr float kPi = 3.14159265358979323846f;
 
 }  // namespace
 
+BattleWorld::~BattleWorld() {
+    // 析构前把所有在场子弹归还给对象池，满足 ObjectPool 零泄漏检查
+    for (BulletEntity* b : bullets_) {
+        bullet_pool_.Release(b);
+    }
+    bullets_.clear();
+}
+
 const PlayerEntity& BattleWorld::AddPlayer(uint32_t player_id,
                                            std::string player_name,
                                            size_t spawn_index,
@@ -104,13 +112,14 @@ void BattleWorld::Step() {
         // 若缓冲暂时为空，则沿用 p.last_move_dir 与 p.aim_dir，但禁止自动开火
 
         if (is_fire && p.fire_cd_ticks == 0) {
-            BulletEntity bullet;
-            bullet.bullet_id = next_bullet_id_++;
-            bullet.owner_id = p.player_id;
+            BulletEntity* bullet = bullet_pool_.Acquire();
+            bullet->bullet_id = next_bullet_id_++;
+            bullet->owner_id = p.player_id;
             // 在玩家碰撞圆边缘外侧生成子弹，视觉更自然
-            bullet.pos = p.pos + p.aim_dir * (kPlayerRadius + kBulletRadius);
-            bullet.vel = p.aim_dir * kBulletSpeed;
-            bullet.ttl_ticks = kBulletTtlTicks;
+            bullet->pos = p.pos + p.aim_dir * (kPlayerRadius + kBulletRadius);
+            bullet->vel = p.aim_dir * kBulletSpeed;
+            bullet->ttl_ticks = kBulletTtlTicks;
+            bullet->dead = false;
             bullets_.push_back(bullet);
 
             p.fire_cd_ticks = kFireCooldownTicks;
@@ -128,38 +137,38 @@ void BattleWorld::Step() {
     }
 
     // -------------------- 阶段 3：子弹飞行步进、TTL 与出界检查 --------------------
-    for (auto& b : bullets_) {
-        b.pos = b.pos + b.vel * kDt;
-        if (b.ttl_ticks > 0) {
-            --b.ttl_ticks;
+    for (BulletEntity* b : bullets_) {
+        b->pos = b->pos + b->vel * kDt;
+        if (b->ttl_ticks > 0) {
+            --b->ttl_ticks;
         }
         const bool out_of_bounds =
-            (b.pos.x < 0.0f || b.pos.x > kMapW || b.pos.y < 0.0f || b.pos.y > kMapH);
-        if (b.ttl_ticks == 0 || out_of_bounds) {
-            b.dead = true;
+            (b->pos.x < 0.0f || b->pos.x > kMapW || b->pos.y < 0.0f || b->pos.y > kMapH);
+        if (b->ttl_ticks == 0 || out_of_bounds) {
+            b->dead = true;
         }
     }
 
     // -------------------- 阶段 4：圆形碰撞检测与伤害扣减 --------------------
-    for (auto& b : bullets_) {
-        if (b.dead) {
+    for (BulletEntity* b : bullets_) {
+        if (b->dead) {
             continue;
         }
         for (auto& [pid, p] : players_) {
             (void)pid;
             // 跳过已阵亡玩家与子弹发射者本人（防止刚射出就击中自己）
-            if (!p.alive || b.owner_id == p.player_id) {
+            if (!p.alive || b->owner_id == p.player_id) {
                 continue;
             }
-            if (CircleIntersect(b.pos, kBulletRadius, p.pos, kPlayerRadius)) {
+            if (CircleIntersect(b->pos, kBulletRadius, p.pos, kPlayerRadius)) {
                 p.hp -= kBulletDamage;
-                b.dead = true;  // 一颗子弹只能命中一名目标
+                b->dead = true;  // 一颗子弹只能命中一名目标
                 break;
             }
         }
     }
 
-    // -------------------- 阶段 5：阵亡标记与清理失效子弹 --------------------
+    // -------------------- 阶段 5：阵亡标记与回收失效子弹到对象池 --------------------
     for (auto& [pid, p] : players_) {
         (void)pid;
         if (p.alive && p.hp <= 0) {
@@ -168,10 +177,16 @@ void BattleWorld::Step() {
         }
     }
 
-    bullets_.erase(
-        std::remove_if(bullets_.begin(), bullets_.end(),
-                       [](const BulletEntity& b) { return b.dead; }),
-        bullets_.end());
+    // 双指针原地紧凑前移，既保持子弹列表顺序确定，又把失效子弹归还对象池复用
+    size_t write_idx = 0;
+    for (size_t i = 0; i < bullets_.size(); ++i) {
+        if (bullets_[i]->dead) {
+            bullet_pool_.Release(bullets_[i]);
+        } else {
+            bullets_[write_idx++] = bullets_[i];
+        }
+    }
+    bullets_.resize(write_idx);
 
     ++server_tick_;
 }
@@ -241,14 +256,14 @@ battle::S2CWorldSnapshot BattleWorld::BuildSnapshot() const {
         ps->set_last_processed_seq(p.last_processed_seq);
     }
 
-    for (const auto& b : bullets_) {
+    for (const BulletEntity* b : bullets_) {
         auto* bs_proto = snap.add_bullets();
-        bs_proto->set_bullet_id(b.bullet_id);
-        bs_proto->set_owner_id(b.owner_id);
-        bs_proto->mutable_pos()->set_x(b.pos.x);
-        bs_proto->mutable_pos()->set_y(b.pos.y);
-        bs_proto->mutable_vel()->set_x(b.vel.x);
-        bs_proto->mutable_vel()->set_y(b.vel.y);
+        bs_proto->set_bullet_id(b->bullet_id);
+        bs_proto->set_owner_id(b->owner_id);
+        bs_proto->mutable_pos()->set_x(b->pos.x);
+        bs_proto->mutable_pos()->set_y(b->pos.y);
+        bs_proto->mutable_vel()->set_x(b->vel.x);
+        bs_proto->mutable_vel()->set_y(b->vel.y);
     }
 
     return snap;

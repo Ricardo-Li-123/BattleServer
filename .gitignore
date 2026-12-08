@@ -1,13 +1,28 @@
+# CMake / C++ build & dependency cache
 build/
 vcpkg_installed/
+
+# IDE & Editor
 .vs/
 .vscode/
+*.csproj
+*.sln
+*.slnx
+*.user
+
+# Python & generated proto
 tools/gen/
 __pycache__/
+*.pyc
+
+# Logs & temp
+*.log
+
+# Unity generated & build outputs
 unity_client/Library/
 unity_client/Temp/
 unity_client/Logs/
 unity_client/obj/
 unity_client/UserSettings/
 unity_client/Build/
-
+unity_build/

@@ -680,9 +680,9 @@ WSL:     cmake --preset linux-asan && cmake --build --preset linux-asan && ctest
 ### Phase 6（可选）：Unity 演示客户端（Day 6）
 
 **任务：**
-- [ ] Unity 2022 LTS 工程（放在独立目录 `unity_client/`，不纳入 CMake）。
-- [ ] 用与 `Google.Protobuf` NuGet 包版本匹配的 protoc 生成 C# 代码；C# 实现相同的 6 字节帧编解码。
-- [ ] 本地玩家：预测 + 收到快照后按 `last_processed_seq` 回滚重放；远端玩家：缓冲 100ms 的快照插值。
+- [x] Unity 工程（放在独立目录 `unity_client/`，不纳入 CMake；使用本地 Unity 6000.6.12f1）。
+- [x] 用与 `Google.Protobuf` NuGet 包版本匹配的 protoc（36.2 / 3.36.2）生成 C# 代码；C# 实现相同的 6 字节帧编解码。
+- [x] 本地玩家：预测 + 收到快照后按 `last_processed_seq` 回滚重放；远端玩家：缓冲 100ms 的快照插值。
 - [ ] 录制 1~2 分钟双开对战视频。
 
 **验收：** 画面无明显瞬移；在网络模拟（如 clumsy 加 100ms 延迟）下本地操作仍跟手。

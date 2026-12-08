@@ -14,9 +14,27 @@ using UnityEngine;
 
 namespace BattleClient.Editor
 {
+    [InitializeOnLoad]
     public static class BattleSceneSetup
     {
         private const string ScenePath = "Assets/Scenes/BattleScene.unity";
+
+        static BattleSceneSetup()
+        {
+            EditorApplication.delayCall += () =>
+            {
+                if (Application.isBatchMode || EditorApplication.isPlayingOrWillChangePlaymode)
+                {
+                    return;
+                }
+                var active = EditorSceneManager.GetActiveScene();
+                if (string.IsNullOrEmpty(active.path) && !active.isDirty &&
+                    System.IO.File.Exists(ScenePath))
+                {
+                    EditorSceneManager.OpenScene(ScenePath);
+                }
+            };
+        }
 
         [MenuItem("BattleServer/Setup Battle Scene")]
         public static void Setup()

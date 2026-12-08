@@ -114,6 +114,7 @@ namespace BattleClient.Game
         private void CreateMaterials()
         {
             Shader shader = Shader.Find("Standard");
+            if (shader == null) shader = Shader.Find("Sprites/Default");
             _localMat = new Material(shader) { color = new Color(0.2f, 0.65f, 1.0f) };
             _remoteMat = new Material(shader) { color = new Color(0.95f, 0.3f, 0.3f) };
             _deadMat = new Material(shader) { color = new Color(0.35f, 0.35f, 0.35f) };
